@@ -66,15 +66,41 @@ def _smoothstep(x):
     return x * x * (3 - 2 * x)
 
 
+def _straight(e, p):
+    """Edge that continues e straight on through its vert p, or None at boundaries and poles."""
+    quads = {f for f in e.link_faces if len(f.verts) == 4}  # quads only: the rim of an n-gon cap still continues
+    straight = [o for o in p.link_edges if o is not e and not quads & set(o.link_faces)]
+    return straight[0] if len(straight) == 1 else None
+
+
 def _beyond(p, v, use_sharp):
     """Vertex that continues the line v -> p straight on through p.
     None at boundaries, poles, and (use_sharp) where the flow runs into a sharp edge."""
     e = next(e for e in p.link_edges if v in e.verts)
     if use_sharp and e.smooth and any(not o.smooth for o in p.link_edges):
         return None
-    quads = {f for f in e.link_faces if len(f.verts) == 4}  # quads only: the rim of an n-gon cap still continues
-    straight = [o for o in p.link_edges if o is not e and not quads & set(o.link_faces)]
-    return straight[0].other_vert(p) if len(straight) == 1 else None
+    s = _straight(e, p)
+    return s.other_vert(p) if s else None
+
+
+def _edge_loop(edge):
+    """The whole edge loop through edge, the same loop Alt+click selects."""
+    loop = {edge}
+    for p in edge.verts:
+        e = edge
+        while len(p.link_edges) in (3, 4):
+            e = _straight(e, p)
+            if e is None or e in loop:
+                break
+            loop.add(e)
+            p = e.other_vert(p)
+    return loop
+
+
+def remove_loops(bm, edges):
+    """Dissolve the whole loops through edges; the faces around them merge back."""
+    loops = set().union(*map(_edge_loop, edges))
+    bmesh.ops.dissolve_edges(bm, edges=list(loops), use_verts=True)
 
 
 def _control(p, a, b, v, min_angle):
@@ -181,9 +207,6 @@ def straighten(edges, even=False, mix=1.0):
 class _Op:
     bl_options = {"REGISTER", "UNDO"}
 
-    mix: FloatProperty(name="Mix", default=1.0, min=0.0, max=1.0, subtype="FACTOR",
-                       description="Blend between the old and the new position")
-
     @classmethod
     def poll(cls, context):
         return context.mode == "EDIT_MESH"
@@ -199,7 +222,12 @@ class _Op:
         return {"FINISHED"}
 
 
-class _Flow(_Op):
+class _Mixed(_Op):
+    mix: FloatProperty(name="Mix", default=1.0, min=0.0, max=1.0, subtype="FACTOR",
+                       description="Blend between the old and the new position")
+
+
+class _Flow(_Mixed):
     tension: IntProperty(name="Tension", default=180, min=-500, max=500,
                          description="Strength of the curvature")
     iterations: IntProperty(name="Iterations", default=8, min=1, soft_max=32,
@@ -246,7 +274,16 @@ class MESH_OT_flow_loop_set_flow(_Flow, bpy.types.Operator):
         self.flow(edges)
 
 
-class MESH_OT_flow_loop_space_evenly(_Op, bpy.types.Operator):
+class MESH_OT_flow_loop_remove(_Op, bpy.types.Operator):
+    """Remove the whole edge loops through the selected edges"""
+    bl_idname = "mesh.flow_loop_remove"
+    bl_label = "Remove Loop"
+
+    def apply(self, bm, edges):
+        remove_loops(bm, edges)
+
+
+class MESH_OT_flow_loop_space_evenly(_Mixed, bpy.types.Operator):
     """Space the verts of the selected loops evenly along their curve"""
     bl_idname = "mesh.flow_loop_space_evenly"
     bl_label = "Space Evenly"
@@ -255,7 +292,7 @@ class MESH_OT_flow_loop_space_evenly(_Op, bpy.types.Operator):
         space_evenly(edges, self.mix)
 
 
-class MESH_OT_flow_loop_straighten(_Op, bpy.types.Operator):
+class MESH_OT_flow_loop_straighten(_Mixed, bpy.types.Operator):
     """Straighten the selected open loops between their end verts"""
     bl_idname = "mesh.flow_loop_straighten"
     bl_label = "Straighten"
@@ -266,7 +303,7 @@ class MESH_OT_flow_loop_straighten(_Op, bpy.types.Operator):
         straighten(edges, self.even, self.mix)
 
 
-classes = (MESH_OT_flow_loop_insert, MESH_OT_flow_loop_set_flow,
+classes = (MESH_OT_flow_loop_insert, MESH_OT_flow_loop_remove, MESH_OT_flow_loop_set_flow,
            MESH_OT_flow_loop_space_evenly, MESH_OT_flow_loop_straighten)
 menus = (bpy.types.VIEW3D_MT_edit_mesh_edges, bpy.types.VIEW3D_MT_edit_mesh_context_menu)
 keymaps = []
@@ -287,6 +324,7 @@ def register():
     if kc:  # None in background mode
         km = kc.keymaps.new("Mesh", space_type="EMPTY")
         keymaps.append((km, km.keymap_items.new(MESH_OT_flow_loop_insert.bl_idname, "E", "PRESS", shift=True, alt=True)))
+        keymaps.append((km, km.keymap_items.new(MESH_OT_flow_loop_remove.bl_idname, "E", "PRESS", shift=True, alt=True, ctrl=True)))
 
 
 def unregister():

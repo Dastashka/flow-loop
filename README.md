@@ -13,12 +13,13 @@ then in Blender: Edit > Preferences > Get Extensions > ⌄ > Install from Disk.
 Edit Mode, select one or more edges, then:
 
 - **Insert Flow Loop** (`Shift+Alt+E`): cuts loops across the selected edges and curves them to the surface.
+- **Remove Loop** (`Ctrl+Shift+Alt+E`): select any edge of a loop and the whole loop is dissolved.
 - **Set Flow**: curves edge loops you already have.
 - **Space Evenly**: spaces the verts of a loop evenly along its curve. Open loops keep their ends.
 - **Straighten**: puts an open loop on the line between its end verts, optionally evenly spaced.
 
 All are in Mesh > Edge and in the right-click menu. Tweak them in the Adjust Last Operation
-panel (`F9`); the last settings are remembered. The hotkey can be changed in Preferences > Keymap.
+panel (`F9`); the last settings are remembered. The hotkeys can be changed in Preferences > Keymap.
 
 Flow settings:
 

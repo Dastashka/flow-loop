@@ -160,6 +160,26 @@ def test_straighten():
     assert max(gaps) - min(gaps) < 1e-6, gaps
 
 
+def test_remove_undoes_insert():
+    for caps in (False, True):
+        bm = cylinder(caps=caps)
+        before = sorted(tuple(round(c, 6) for c in v.co) for v in bm.verts)
+        nf = len(bm.faces)
+        loop = fl.insert_loops(bm, [top_edge(bm)], cuts=1)
+        fl.set_flow(loop)
+        fl.remove_loops(bm, loop[:1])  # one edge is enough: the whole loop goes
+        after = sorted(tuple(round(c, 6) for c in v.co) for v in bm.verts)
+        assert before == after and len(bm.faces) == nf, (caps, len(bm.verts), len(bm.faces))
+
+
+def test_remove_whole_ring_loop():
+    bm = sphere()
+    nv = len(bm.verts)
+    loop = fl.insert_loops(bm, [equator_ring_edge(bm)], cuts=1)  # closed loop of 16
+    fl.remove_loops(bm, loop[:1])
+    assert len(bm.verts) == nv, len(bm.verts)
+
+
 def test_triangle_edge_untouched():
     bm = bmesh.new()
     bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=True, segments=8, radius1=1, radius2=1, depth=2)
