@@ -14,9 +14,21 @@ Edit Mode, select one or more edges, then:
 
 - **Insert Flow Loop** (`Shift+Alt+E`): cuts loops across the selected edges and curves them to the surface.
 - **Set Flow**: curves edge loops you already have.
+- **Space Evenly**: spaces the verts of a loop evenly along its curve. Open loops keep their ends.
+- **Straighten**: puts an open loop on the line between its end verts, optionally evenly spaced.
 
-Both are in Mesh > Edge and in the right-click menu. Tweak them in the Adjust Last Operation
-panel (`F9`): number of cuts, tension, iterations, mix; the last settings are remembered. The hotkey can be changed in Preferences > Keymap.
+All are in Mesh > Edge and in the right-click menu. Tweak them in the Adjust Last Operation
+panel (`F9`); the last settings are remembered. The hotkey can be changed in Preferences > Keymap.
+
+Flow settings:
+
+- **Tension**: how strongly the loop bends with the surface. 180 follows it; 0 is nearly flat; negative bends inward.
+- **Iterations**: repeats the flow. Matters with several cuts side by side; one loop needs one.
+- **Min Angle**: neighbours that turn sharper than this are ignored, so a loop next to a hard corner
+  stays flat instead of bulging. 0 = off.
+- **Stop at Sharp**: edges marked Sharp stop the curvature (on by default).
+- **Blend Start / End**: fade the curvature in and out over this many verts at the ends of an open loop.
+- **Mix**: blend between the old and the new position.
 
 Works in multi-object Edit Mode. The result does not depend on vertex order, so symmetric meshes
 stay symmetric.

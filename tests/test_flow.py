@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import bmesh
+import mathutils
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import flow_loop as fl
@@ -15,10 +16,18 @@ argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 EDGEFLOW = Path(argv[argv.index("--edgeflow") + 1]) if "--edgeflow" in argv else None
 
 
-def cylinder(segments=16):
+def cylinder(segments=16, caps=False):
     bm = bmesh.new()
-    bmesh.ops.create_cone(bm, cap_ends=False, segments=segments, radius1=1, radius2=1, depth=2)
+    bmesh.ops.create_cone(bm, cap_ends=caps, segments=segments, radius1=1, radius2=1, depth=2)
     return bm
+
+
+def test_capped_cylinder_same_as_open():
+    bm = cylinder(caps=True)  # Blender's default cylinder: n-gon caps
+    loop = fl.insert_loops(bm, [top_edge(bm)], cuts=1)
+    fl.set_flow(loop)
+    err = max(abs(1 - v.co.xy.length) for v in new_verts(loop))
+    assert err < 0.007, err
 
 
 def top_edge(bm):
@@ -83,6 +92,74 @@ def test_order_independent():
     assert run(False) == run(True)
 
 
+def l_strip(rows=3):
+    """Strip bent 90 degrees: flat along -x, then up along +z at x=0. Returns bm, loop at x=-1, corner edges."""
+    prof = [(-2, 0), (-1, 0), (0, 0), (0, 1), (0, 2)]
+    bm = bmesh.new()
+    g = [[bm.verts.new((x, y, z)) for y in range(rows)] for x, z in prof]
+    for i in range(len(prof) - 1):
+        for j in range(rows - 1):
+            bm.faces.new((g[i][j], g[i + 1][j], g[i + 1][j + 1], g[i][j + 1]))
+    edge = lambda a, b: bm.edges.get((a, b))
+    loop = [edge(g[1][j], g[1][j + 1]) for j in range(rows - 1)]
+    corner = [edge(g[2][j], g[2][j + 1]) for j in range(rows - 1)]
+    return bm, loop, g[1]
+
+
+def test_min_angle_keeps_flat_next_to_corner():
+    bm, loop, col = l_strip()
+    fl.set_flow(loop)
+    assert abs(col[1].co.z) > 0.1, col[1].co  # plain flow bends toward the corner
+    bm, loop, col = l_strip()
+    fl.set_flow(loop, min_angle=100)
+    assert max(abs(v.co.z) for v in col) < 1e-6
+
+
+def test_sharp_edges_stop_flow():
+    bm, loop, col = l_strip()
+    for e in bm.edges:
+        if all(abs(v.co.x) < 1e-6 and abs(v.co.z) < 1e-6 for v in e.verts):
+            e.smooth = False  # Mark Sharp on the corner
+    fl.set_flow(loop, use_sharp=True)
+    assert max(abs(v.co.z) for v in col) < 1e-6
+
+
+def test_blend_start_fades_in():
+    bm, loop, col = l_strip(rows=5)
+    fl.set_flow(loop, blend_start=2)
+    z = {round(v.co.y): v.co.z for v in col}
+    full = z[2]
+    assert abs(full) > 0.1
+    # start = end with the larger x+y+z, here y=4
+    assert abs(z[4]) < 1e-9 and abs(z[3] - full / 2) < 1e-6 and abs(z[0] - full) < 1e-6, z
+
+
+def arc_chain(angles):
+    bm = bmesh.new()
+    vs = [bm.verts.new((math.cos(math.radians(a)), math.sin(math.radians(a)), 0)) for a in angles]
+    return bm, [bm.edges.new((a, b)) for a, b in zip(vs, vs[1:])], vs
+
+
+def test_space_evenly_on_arc():
+    bm, edges, vs = arc_chain([0, 10, 50, 60, 90])
+    fl.space_evenly(edges)
+    got = [math.degrees(math.atan2(v.co.y, v.co.x)) for v in vs]
+    print("space evenly angles", [round(a, 2) for a in got], "radius", [round(v.co.length, 4) for v in vs])
+    assert all(abs(a - e) < 2 for a, e in zip(got, [0, 22.5, 45, 67.5, 90])), got
+    # 40 degree gap between input verts: a straight chord would sag ~5%, the curve stays within 3.5%
+    assert all(abs(v.co.length - 1) < 0.035 for v in vs)
+
+
+def test_straighten():
+    bm, edges, vs = arc_chain([0, 10, 50, 60, 90])
+    fl.straighten(edges)
+    a, b = vs[0].co, vs[-1].co
+    assert all((v.co - mathutils.geometry.intersect_point_line(v.co, a, b)[0]).length < 1e-6 for v in vs)
+    fl.straighten(edges, even=True)
+    gaps = [(p.co - q.co).length for p, q in zip(vs, vs[1:])]
+    assert max(gaps) - min(gaps) < 1e-6, gaps
+
+
 def test_triangle_edge_untouched():
     bm = bmesh.new()
     bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=True, segments=8, radius1=1, radius2=1, depth=2)
@@ -111,7 +188,9 @@ def test_matches_edgeflow():
     spec.loader.exec_module(ef)
     from edgeflow_ref import util as ef_util
 
-    for make, edge in ((cylinder, top_edge), (sphere, equator_ring_edge)):
+    def capped():
+        return cylinder(caps=True)
+    for make, edge in ((cylinder, top_edge), (capped, top_edge), (sphere, equator_ring_edge)):
         ours, theirs = make(), make()
         loop = fl.insert_loops(ours, [edge(ours)], cuts=1)
         fl.set_flow(loop, iterations=1)
